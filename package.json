@@ -1,0 +1,46 @@
+{
+  "name": "@tir.jp/saltyalert",
+  "version": "0.7.20261207",
+  "type": "module",
+  "dependencies": {
+    "@tir.jp/hob": "^2.3.2"
+  },
+  "main": "dist/saltyalert.mjs",
+  "module": "dist/saltyalert.mjs",
+  "exports": {
+    ".": "./dist/saltyalert.mjs",
+    "./min": "./dist/saltyalert.min.mjs",
+    "./full": "./dist/saltyalert.mjs"
+  },
+  "files": [
+    "dist",
+    "mock-html",
+    "CHANGELOG.md"
+  ],
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jsdom": "31.0.1",
+    "oxlint": "1.96.0",
+    "playwright": "1.65.2"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "lint": "oxlint .",
+    "test": "node --test 'test/*.test.mjs'",
+    "test:e2e": "esbuild src/index.mjs --bundle --format=iife --global-name=Sal --outfile=tmp/saltyalert.e2e.js && node test/e2e.mjs",
+    "mock": "esbuild mock-html/mock.mjs --bundle --format=esm --outfile=mock-html/esbuild.mjs --servedir=mock-html",
+    "install:browsers": "PLAYWRIGHT_BROWSERS_PATH=$PWD/tmp/browsers playwright install chromium"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ayamada/saltyalert.git"
+  },
+  "author": "ayamada",
+  "contributors": [
+    "pik"
+  ],
+  "license": "Zlib",
+  "publishConfig": {
+    "access": "public"
+  }
+}
