@@ -1,4 +1,6 @@
+import { assert, assertOnlyValidParams2 } from "@tir.jp/is-dev";
 import * as Hob from "@tir.jp/hob";
+import { validParamsKeys } from "./params.mjs";
 
 
 // NB: everything which builds the dom of a dialog. nothing in here touches
@@ -31,7 +33,49 @@ const interpose = (arr, sep) => arr.flatMap((item, i) => (i < arr.length - 1 ? [
 //     changing it (a css class for the hover and the press, a type, ...) is a
 //     one line change. ownStyle is the one of the button, commonStyle the one
 //     which all three share.
-const makeButton = ({id, ownStyle, isShow, text}, commonStyle) => Hob.build(["BUTTON", {type: "button", id, style: commonStyle}, {style: ownStyle}, makeStyleDisplay(isShow), text]);
+const makeButton = (spec, commonStyle) => {
+  assertOnlyValidParams2(spec, ["id", "ownStyle", "isShow", "text"]);
+  const {id, ownStyle, isShow, text} = spec;
+  return Hob.build(["BUTTON", {type: "button", id, style: commonStyle}, {style: ownStyle}, makeStyleDisplay(isShow), text]);
+};
+
+
+// NB: the four shapes of params.html, one early return each. the assert above
+//     them is dev-only, so an unexpected shape in a prod build simply adds
+//     nothing instead of throwing. the caller guarantees html is not null.
+// NB: the first item decides which reading applies, see "html arrays" in
+//     README.md.
+const appendHtml = (parent, html) => {
+  assert(
+    typeof html === 'string' || html.nodeType != null || Array.isArray(html),
+    'params.html must be a string (deprecated), DOM Node, or Hiccup array',
+  );
+  if (typeof html === 'string') {
+    console.warn('[saltyalert] params.html as string is deprecated. Use a DOM Node or Hiccup array instead. String will be treated as plain text (escaped).');
+    parent.textContent = html;
+    return;
+  }
+  if (html.nodeType != null) {
+    parent.appendChild(html);
+    return;
+  }
+  if (!Array.isArray(html)) { return }
+  const first = html[0];
+  // NB: a string or function first item is a Hiccup tag or component.
+  const isHiccup = typeof first === 'string' || typeof first === 'function';
+  if (isHiccup) {
+    parent.appendChild(Hob.build(html));
+    return;
+  }
+  for (const n of html) {
+    if (n == null) continue;
+    if (n.nodeType != null) {
+      parent.appendChild(n);
+    } else {
+      parent.appendChild(parent.ownerDocument.createTextNode(String(n)));
+    }
+  }
+};
 
 
 // NB: builds the inner box of contentDiv, which holds params.html or
@@ -40,29 +84,7 @@ const makeButton = ({id, ownStyle, isShow, text}, commonStyle) => Hob.build(["BU
 const buildInnerContentDiv = (html, text, style) => {
   const innerContentDiv = Hob.build(["DIV", {style}]);
   if (html != null) {
-    if (typeof html === 'string') {
-      console.warn('[saltyalert] params.html as string is deprecated. Use a DOM Node or Hiccup array instead. String will be treated as plain text (escaped).');
-      innerContentDiv.textContent = html;
-    } else if (html?.nodeType != null) {
-      innerContentDiv.appendChild(html);
-    } else if (Array.isArray(html)) {
-      const first = html[0];
-      const isHiccup = typeof first === 'string' || typeof first === 'function';
-      if (isHiccup) {
-        innerContentDiv.appendChild(Hob.build(html));
-      } else {
-        for (const n of html) {
-          if (n == null) continue;
-          if (n?.nodeType != null) {
-            innerContentDiv.appendChild(n);
-          } else {
-            innerContentDiv.appendChild(innerContentDiv.ownerDocument.createTextNode(String(n)));
-          }
-        }
-      }
-    } else {
-      throw new TypeError('params.html must be a string (deprecated), DOM Node, or Hiccup array');
-    }
+    appendHtml(innerContentDiv, html);
   } else if (text != null) {
     // NB: the only formatting which text gets is the linefeed. anything richer
     //     is the job of params.html, not of params.text.
@@ -73,12 +95,13 @@ const buildInnerContentDiv = (html, text, style) => {
 
 
 // NB: builds the whole dom tree of one dialog. nothing is registered to the
-//     document yet, so a throw in here leaves nothing behind.
+//     document yet, so a failure in here leaves nothing behind.
 // NB: the blocks are built one by one and not as one big Hob.build tree,
 //     because almost every one of them needs a reference afterwards: the
 //     event handlers, the focus trap, the auto margins and the public
 //     accessors (getWindow() etc).
 export const buildDialog = (params) => {
+  assertOnlyValidParams2(params, validParamsKeys);
   const {
     title, html, text, styleTable,
     showConfirmButton, showDenyButton, showCancelButton,

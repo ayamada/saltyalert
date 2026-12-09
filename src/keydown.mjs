@@ -1,3 +1,6 @@
+import { assertOnlyValidParams2 } from "@tir.jp/is-dev";
+
+
 // NB: the keydown handling of a dialog: Esc closes it, Tab keeps the focus
 //     inside it, and nothing of it must reach the host page.
 
@@ -9,7 +12,9 @@
 //     never goes through the dialog. Esc and Tab are handled here for the
 //     same reason: they must work wherever the focus is, and the dialog
 //     itself never sees a keydown whose target is document.body.
-export const createKeydownHandler = ({layerDiv, windowDiv, allowEscapeKey, emitResult}) => {
+export const createKeydownHandler = (options) => {
+  assertOnlyValidParams2(options, ["layerDiv", "windowDiv", "allowEscapeKey", "close"]);
+  const {layerDiv, windowDiv, allowEscapeKey, close} = options;
   const focusableList = () => [...windowDiv.querySelectorAll(
     "button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])"
   )].filter((el) => el.getClientRects().length); // NB: a hidden button is out
@@ -17,16 +22,16 @@ export const createKeydownHandler = ({layerDiv, windowDiv, allowEscapeKey, emitR
     if (!layerDiv.contains(e.target)) { e.stopPropagation() }
     // NB: sweetalert2 ignores a keydown during an IME composition (its
     //     issues/720, issues/2406). it is checked after stopPropagation
-    //     because sal never lets a keydown reach the host page anyway.
+    //     because saltyalert never lets a keydown reach the host page anyway.
     if (e.isComposing || e.keyCode === 229) { return }
     if (e.key === "Escape") {
       if (!allowEscapeKey) { return }
       // NB: sweetalert2 prevents it even when it does not close the dialog,
-      //     but sal only prevents what it really consumes.
+      //     but saltyalert only prevents what it really consumes.
       e.preventDefault();
       // NB: exactly like the cancel button. sweetalert2 returns a dismiss
-      //     reason instead, which sal does not have.
-      emitResult(undefined);
+      //     reason instead, which saltyalert does not have.
+      close(undefined);
       return;
     }
     if (e.key === "Tab") {

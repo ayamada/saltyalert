@@ -16,12 +16,17 @@ export const state = {
   // NB: the close of the dialog which is shown now (undefined when no dialog is
   //     shown). it is what the public emitResult() calls, and it is not the
   //     public one: it never looks for a dialog by its emitId.
-  activeEmit: undefined,
+  activeClose: undefined,
   // NB: params.emitId of the dialog which is shown now (undefined when it has
   //     no emitId, or when no dialog is shown). it lets emitResult() target a
   //     dialog instead of blindly hitting the active one.
   activeEmitId: undefined,
-  // NB: sweetalert2 has them in its globalState too
+  // NB: the suspend of the dialog which is shown now. it discards the dom and
+  //     disables its closeDialog without settling its request, so a preempting
+  //     fire() can put it back into the queue to be rebuilt and shown again.
+  suspendActive: undefined,
+  // NB: previousActiveElement and restoreFocusTimeout are in sweetalert2's
+  //     globalState too.
   previousActiveElement: undefined,
   restoreFocusTimeout: undefined,
 };

@@ -69,6 +69,24 @@ const mainAsync = async () => {
     //     and the buttons stay on the screen.
     [makeButton, 'title, long-message, button', () => Sal.fire({title: "long message", text: longMessage})],
     [makeButton, '(nothing), long-message, (nothing)', () => (closeIn3sec(), Sal.fire({showConfirmButton: false, text: longMessage}))],
+    ["BR"],
+    ["BR"],
+    // NB: params.preempt suspends the dialog shown now without closing it, and
+    //     the suspended one is shown again when the preempting one is closed
+    //     (see "Preempting the queue" in README.md). the setTimeout stands in
+    //     for an event which must be shown at once.
+    [makeButton, 'preempt (suspend the shown dialog)', () => {
+      const first = Sal.fire({
+        title: "first dialog",
+        text: "A preempting dialog cuts in 1 second later. Close that one first.",
+      });
+      setTimeout(() => Sal.fire({
+        title: "preempt: true",
+        text: "This dialog suspended the first one, without closing it.\nClose this one to show the first one again.",
+        preempt: true,
+      }), 1000);
+      return first;
+    }],
   ]));
 };
 

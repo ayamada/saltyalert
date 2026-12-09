@@ -1,18 +1,20 @@
 {
   "name": "@tir.jp/saltyalert",
-  "version": "0.7.20261207",
+  "version": "0.8.20261210",
   "type": "module",
   "dependencies": {
+    "@tir.jp/is-dev": "^2.0.0",
     "@tir.jp/hob": "^2.3.2"
   },
-  "main": "dist/saltyalert.mjs",
-  "module": "dist/saltyalert.mjs",
+  "main": "src/index.mjs",
+  "module": "src/index.mjs",
   "exports": {
-    ".": "./dist/saltyalert.mjs",
+    ".": "./src/index.mjs",
     "./min": "./dist/saltyalert.min.mjs",
     "./full": "./dist/saltyalert.mjs"
   },
   "files": [
+    "src",
     "dist",
     "mock-html",
     "CHANGELOG.md"
@@ -20,14 +22,15 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "jsdom": "31.0.1",
-    "oxlint": "1.96.0",
-    "playwright": "1.65.2"
+    "oxlint": "1.97.0",
+    "playwright": "1.65.2",
+    "rolldown": "1.4.0"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
     "lint": "oxlint .",
     "test": "node --test 'test/*.test.mjs'",
-    "test:e2e": "esbuild src/index.mjs --bundle --format=iife --global-name=Sal --outfile=tmp/saltyalert.e2e.js && node test/e2e.mjs",
+    "test:e2e": "export PLAYWRIGHT_BROWSERS_PATH=$PWD/tmp/browsers && esbuild src/index.mjs --bundle --format=iife --global-name=Sal --outfile=tmp/saltyalert.e2e.js && node test/e2e.mjs",
     "mock": "esbuild mock-html/mock.mjs --bundle --format=esm --outfile=mock-html/esbuild.mjs --servedir=mock-html",
     "install:browsers": "PLAYWRIGHT_BROWSERS_PATH=$PWD/tmp/browsers playwright install chromium"
   },
@@ -40,6 +43,9 @@
     "pik"
   ],
   "license": "Zlib",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "publishConfig": {
     "access": "public"
   }

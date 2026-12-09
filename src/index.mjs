@@ -1,21 +1,71 @@
+import { assert, assertOnlyValidParams2 } from "@tir.jp/is-dev";
 import { dissolveRequestQueue } from "./dialog.mjs";
 import { state } from "./state.mjs";
+import { validParamsKeys } from "./params.mjs";
+import packageJson from "../package.json" with { type: "json" };
 
 
-export const version = typeof __PACKAGE_VERSION__ !== 'undefined' ? __PACKAGE_VERSION__ : '0.0.0-DEV';
+// NB: the attribute is mandatory for a native JSON module. Node accepts it from
+//     20.10 (experimental until 20.18.3 / 22.12, see engines in package.json).
+//     rolldown tree-shakes it down to this string in dist/, so the prebuilt
+//     files do not embed the rest of package.json.
+export const version = packageJson.version;
+
+// NB: the built-in styles (frozen). see "Replacing all styles" in README.md.
+export { fallbackStyleTable } from "./default-style.mjs";
 
 
-// NB: The return value is a Promise that resolves to true when the confirm button is pressed, false when the deny button is pressed, and undefined when the cancel button is pressed.
 export const fire = (params) => new Promise((resolve, reject) => {
-  const isAlreadyRunning = state.requestQueue.length;
+  // NB: inside the executor, so a bad params rejects instead of throwing
+  //     synchronously. parseParams() checks it again when the turn comes.
+  assertOnlyValidParams2(params, validParamsKeys);
+  const isAlreadyRunning = state.requestQueue.length > 0;
+  // NB: a control param which fire() consumes itself, so parseParams() and the
+  //     dom never see it. === true (not truthiness) keeps the prod build, where
+  //     no assertion runs, from preempting on a stray string like "false".
+  const isPreempt = params?.preempt === true;
   // NB: sweetalert2's returnFocus remembers the element which had the focus
   //     when the first dialog of the queue was opened, so that a queue of
   //     dialogs gives the focus back to the original element at the end.
   //     fire() has no dom node yet, so it only marks the request: openDialog()
   //     reads activeElement from the document the dialog was built in.
-  state.requestQueue.push({ resolve, reject, params, rememberFocus: !isAlreadyRunning });
-  if (!isAlreadyRunning) { dissolveRequestQueue() }
+  const request = { resolve, reject, params, rememberFocus: !isAlreadyRunning };
+  if (isPreempt && isAlreadyRunning) {
+    // NB: index 0 is the dialog shown now. suspending it clears activeClose but
+    //     does not settle its request, so it becomes index 1 and is shown next.
+    //     dissolveRequestQueue() returns early while activeClose is set, so the
+    //     suspend has to come first.
+    assert(state.suspendActive != null, '[saltyalert] no active dialog to preempt');
+    state.suspendActive?.();
+    state.requestQueue.unshift(request);
+    dissolveRequestQueue();
+  } else {
+    state.requestQueue.push(request);
+    if (!isAlreadyRunning) { dissolveRequestQueue() }
+  }
 });
+
+
+// NB: index 0 is the active dialog, which emitResult() checks before this.
+//     the oldest match wins, so several dialogs sharing an emitId are settled
+//     in queue order.
+const findQueuedRequest = (emitId) => {
+  for (let i = 1; i < state.requestQueue.length; i++) {
+    const request = state.requestQueue[i];
+    if (request.params?.emitId === emitId) { return request }
+  }
+  return undefined;
+};
+
+// NB: the result is decided only once, like the isDone guard of a dialog.
+//     returns whether this call decided it, so an emit for a reserved request
+//     can report a miss instead of pretending the dialog took the result.
+const reserveResult = (request, result) => {
+  if (request.isReserved) { return false }
+  request.isReserved = true;
+  request.reservedResult = result;
+  return true;
+};
 
 
 // Emits a result to a dialog, as if one of the three buttons was pressed.
@@ -27,34 +77,27 @@ export const fire = (params) => new Promise((resolve, reject) => {
 //   it. When it is still queued, it is never shown and resolves as soon as its
 //   turn comes, so that queued dialogs keep resolving in fire() order. Nothing
 //   happens when no dialog has that emitId, which means it was already closed
-//   or fire() has not been called with it yet.
-// Returns true when a dialog really took the result, so that the caller can
-// notice an emit which hit nothing (a dialog which is never closed otherwise).
+//   or fire() has not been called with it yet. a further emit for a still
+//   queued dialog is ignored (its result is decided only once) and misses too.
+// Returns true when a dialog took the result, and false when nothing matched
+// (no dialog is open, none has that emitId, or its result is already decided).
 // NB: a dialog without emitId is never targeted by an emitId, which is the whole
 //     point of it: several systems can fire dialogs without stepping on each
 //     other.
 export const emitResult = (result, emitId) => {
+  // NB: params.emitId is checked once, in parseParams(). a non-string emitId
+  //     here simply cannot match it and falls through to the queue search.
   if (emitId !== undefined) {
-    if (typeof emitId !== 'string') { throw new TypeError('[saltyalert] emitId must be a string') }
     if (emitId === state.activeEmitId) {
-      state.activeEmit(result);
+      state.activeClose(result);
       return true;
     }
-    // NB: index 0 is the active dialog, which is already checked above.
-    for (let i = 1; i < state.requestQueue.length; i++) {
-      const request = state.requestQueue[i];
-      if (request.params?.emitId !== emitId) { continue }
-      // NB: the result is decided only once, like the isDone guard of a dialog
-      if (!request.isReserved) {
-        request.isReserved = true;
-        request.reservedResult = result;
-      }
-      return true;
-    }
-    return false;
+    const request = findQueuedRequest(emitId);
+    if (request == null) { return false }
+    return reserveResult(request, result);
   }
-  if (state.activeEmit == null) { return false }
-  state.activeEmit(result);
+  if (state.activeClose == null) { return false }
+  state.activeClose(result);
   return true;
 };
 export const emitConfirm = (emitId) => emitResult(true, emitId);
@@ -85,7 +128,7 @@ export const getCancelButton = () => state.elementTable?.buttonCancel;
 //     that an e2e test can never press a button which the user cannot press
 //     (sweetalert2's clickConfirm() silently does nothing instead).
 const pressButton = (button, buttonName) => {
-  if (button == null) { throw new Error (`[saltyalert] the ${buttonName} button is not shown`) }
+  assert(button != null, `[saltyalert] the ${buttonName} button is not shown`);
   button.click();
 };
 export const clickConfirm = () => pressButton(getConfirmButton(), "confirm");

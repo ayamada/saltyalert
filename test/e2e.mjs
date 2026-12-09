@@ -1,7 +1,6 @@
 // e2e checks for the dom hooks (fixed ids) and the button pressing api.
 // run: npm run test:e2e
-// NB: a sandboxed environment needs PLAYWRIGHT_BROWSERS_PATH pointing to a
-//     writable dir inside this project.
+// NB: PLAYWRIGHT_BROWSERS_PATH is set by the test:e2e script in package.json.
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -525,10 +524,11 @@ await check("an emitId which is not a string is rejected", async () => {
   const got = await getState();
   assert.equal(got.settled, true);
   assert.match(got.error, /emitId must be a string/);
-  const error = await page.evaluate(() => {
-    try { Sal.emitCancel(1); return null } catch (e) { return String(e) }
-  });
-  assert.match(error, /emitId must be a string/);
+  // NB: the check lives at the params boundary only, so an emit with a bad
+  //     emitId does not throw: it matches nothing and returns false.
+  await open({ text: "y", emitId: "a" });
+  assert.equal(await page.evaluate(() => Sal.emitCancel(1)), false);
+  assert.equal(await isOpen(), true);
 });
 
 // NB: a dialog which fails while it is being opened must not leave the overlay
@@ -586,7 +586,8 @@ await checkMany("the result of a reserved dialog is decided only once", async ()
   await openMany([{ text: "1" }, { text: "2", emitId: "b" }]);
   await page.waitForTimeout(20);
   assert.equal(await page.evaluate(() => Sal.emitConfirm("b")), true);
-  assert.equal(await page.evaluate(() => Sal.emitCancel("b")), true);
+  assert.equal(await page.evaluate(() => Sal.emitCancel("b")), false);
+  assert.equal(await page.evaluate(() => Sal.emitDeny("b")), false);
   await page.evaluate(() => Sal.clickConfirm());
   await page.waitForFunction(() => window.__settledCount === 2);
   assert.deepEqual(await getManyState(), { results: [true, true], errors: [], count: 2 });
@@ -603,6 +604,84 @@ await checkMany("a shared emitId hits the oldest dialog first", async () => {
   await page.waitForFunction(() => window.__settledCount === 2);
   assert.deepEqual(await getManyState(), { results: ["undef", true], errors: [], count: 2 });
 });
+
+// --- preempt: suspend the shown dialog and show the new one first ---
+
+const fireManyPreempt = () => page.evaluate(() => {
+  Sal.fire({ text: "X", preempt: true }).then(
+    (r) => { window.__results.push(r === undefined ? "undef" : r); window.__settledCount++ },
+    (e) => { window.__errors.push(String(e)); window.__settledCount++ },
+  );
+});
+
+await checkMany("preempt shows itself first, then rebuilds the suspended dialog", async () => {
+  await openMany([{ text: "A" }, { text: "B" }]);
+  await page.waitForTimeout(20);
+  assert.equal(await contentText(), "A");
+  await fireManyPreempt();
+  assert.equal(await contentText(), "X");
+  assert.equal(await page.evaluate(() => document.querySelectorAll("#saltyalert-layer").length), 1);
+  // NB: the keydown capture of the suspended dialog must be gone, and the new
+  //     one must still swallow every key before it reaches the host document.
+  await page.evaluate(() => { window.__docKeys = [] });
+  await page.keyboard.press("a");
+  assert.deepEqual(await docKeys(), []);
+  // NB: false marks the preempting dialog, which must resolve before A and B.
+  await page.evaluate(() => Sal.emitDeny());
+  assert.equal(await contentText(), "A");
+  await page.evaluate(() => Sal.clickConfirm());
+  assert.equal(await contentText(), "B");
+  await page.evaluate(() => Sal.clickConfirm());
+  await page.waitForFunction(() => window.__settledCount === 3);
+  assert.deepEqual(await getManyState(), { results: [false, true, true], errors: [], count: 3 });
+});
+
+await checkMany("repeated preempts are LIFO", async () => {
+  await openMany([{ text: "A" }, { text: "B" }]);
+  await fireManyPreempt();
+  assert.equal(await contentText(), "X");
+  await page.evaluate(() => {
+    Sal.fire({ text: "Y", preempt: true }).then(
+      (r) => { window.__results.push(r); window.__settledCount++ },
+    );
+  });
+  assert.equal(await contentText(), "Y");
+  for (const expected of ["Y", "X", "A", "B"]) {
+    assert.equal(await contentText(), expected);
+    await page.evaluate(() => Sal.emitCancel());
+    await page.waitForTimeout(10);
+  }
+  await page.waitForFunction(() => window.__settledCount === 4);
+  assert.deepEqual((await getManyState()).count, 4);
+});
+
+// NB: a preempt is a suspension, so the focus must not go back to the host
+//     element while the queue still has dialogs.
+await page.focus("#host-btn");
+await page.evaluate(() => {
+  window.__results = [];
+  window.__settledCount = 0;
+  Sal.fire({ text: "A" }).then((r) => { window.__results.push(r); window.__settledCount++ });
+});
+await page.evaluate(() => {
+  Sal.fire({ text: "X", preempt: true }).then((r) => { window.__results.push(r); window.__settledCount++ });
+});
+assert.equal(await contentText(), "X");
+assert.equal(await activeElementId(), "saltyalert-window");
+await page.evaluate(() => Sal.emitDeny());
+assert.equal(await contentText(), "A");
+assert.equal(await activeElementId(), "saltyalert-window");
+// NB: the focus trap must work on the rebuilt dialog too.
+await page.keyboard.press("Tab");
+assert.equal(await activeElementId(), "saltyalert-confirm");
+await page.evaluate(() => Sal.clickConfirm());
+await page.waitForFunction(() => window.__settledCount === 2);
+assert.deepEqual(await page.evaluate(() => window.__results), [false, true]);
+assert.equal(await activeElementId(), "BODY");
+await page.waitForTimeout(restoreFocusDelay + 50);
+assert.equal(await activeElementId(), "host-btn");
+console.log("ok - a preempt keeps the focus until the queue is empty");
+await page.waitForTimeout(restoreFocusDelay);
 
 await browser.close();
 console.log("all e2e checks passed");
